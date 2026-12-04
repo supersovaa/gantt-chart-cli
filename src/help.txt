@@ -5,6 +5,8 @@ gantt-chart-cli — 名前付きの時点と工程を PNG ガントチャート�
   gantt-chart-cli render INPUT.json OUTPUT.png
   gantt-chart-cli render - OUTPUT.png       標準入力から JSON を読み込みます
 
+出力先には入力 JSON と別のファイルを指定してください。
+
 次の内容を plan.json（UTF-8）に保存し、gantt-chart-cli render plan.json chart.png
 を実行すると、計測と記録の2本の棒が同じ区間に並びます。
 
@@ -24,6 +26,7 @@ gantt-chart-cli — 名前付きの時点と工程を PNG ガントチャート�
   tasks に1件以上の工程を上から順に指定します。表示文字列は各1行です。
   id は時点ごとに一意です。start と end は時点の id で、end は start より後に置きます。
   各時点の value と各工程の duration は任意の文字列です。省略すると空欄になります。
+  同梱フォントにない文字は、該当するラベルと文字を標準エラーに警告し、描画を続けます。
   「未定」などの自由な表記もそのまま表示します。横幅はラベルの長さに合わせます。
 
 整合性の検査

@@ -1,5 +1,6 @@
 use crate::chart::Chart;
 use ab_glyph::{Font, FontRef, ScaleFont, point};
+use std::collections::BTreeSet;
 use tiny_skia::{Color, Paint, Pixmap, Rect, Transform};
 
 const MARGIN: f32 = 26.0;
@@ -105,8 +106,15 @@ impl Canvas<'_> {
         let stride = self.image.width() as i32;
         let height = self.image.height() as i32;
         let pixels = self.image.data_mut();
+        let mut missing = BTreeSet::new();
         for c in text.chars() {
             let id = self.font.glyph_id(c);
+            if id.0 == 0 && missing.insert(c) {
+                eprintln!(
+                    "警告: ラベル「{text}」の文字「{c}」(U+{:04X}) は同梱フォントにありません",
+                    c as u32
+                );
+            }
             let glyph = id.with_scale_and_position(size, point(x, baseline));
             if let Some(outline) = self.font.outline_glyph(glyph) {
                 let bounds = outline.px_bounds();
