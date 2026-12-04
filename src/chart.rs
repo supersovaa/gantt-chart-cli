@@ -37,10 +37,8 @@ struct InputPoint {
 }
 
 pub struct Point {
-    pub id: String,
     pub name: String,
     pub value: Option<String>,
-    pub time: Option<Time>,
 }
 
 #[derive(Deserialize)]
@@ -133,6 +131,24 @@ fn numeric_points(points: Vec<InputPoint>, tasks: &[InputTask]) -> Result<Vec<In
     Ok(sorted.into_values().collect())
 }
 
+fn proportional_offsets(points: &[InputPoint]) -> Result<Vec<i128>, String> {
+    let error = "比例表示には比較可能な時刻または日付を昇順に指定してください";
+    let mut first = None;
+    let mut offsets = Vec::with_capacity(points.len());
+    for point in points {
+        let time = match &point.id {
+            Id::Nanos(t) => Time::Elapsed(*t),
+            Id::Named(_) => point.value.as_deref().and_then(Time::parse).ok_or(error)?,
+        };
+        let offset = time.since(*first.get_or_insert(time)).ok_or(error)?;
+        if offsets.last().is_some_and(|&last| offset < last) {
+            return Err(error.into());
+        }
+        offsets.push(offset);
+    }
+    Ok(offsets)
+}
+
 impl Input {
     pub fn resolve(self) -> Result<Chart, String> {
         if self.tasks.is_empty() {
@@ -174,6 +190,10 @@ impl Input {
         } else {
             self.points
         };
+        let offsets = match self.axis {
+            Axis::Order => None,
+            Axis::Proportional => Some(proportional_offsets(&input_points)?),
+        };
         let mut indices = HashMap::new();
         let mut points = Vec::with_capacity(input_points.len());
         for (i, p) in input_points.into_iter().enumerate() {
@@ -181,25 +201,20 @@ impl Input {
                 Id::Named(id) => {
                     label(id, &format!("points[{i}].id"))?;
                     Point {
-                        id: id.clone(),
                         name: p.name.unwrap_or_else(|| id.clone()),
-                        time: p.value.as_deref().and_then(Time::parse),
                         value: p.value,
                     }
                 }
-                Id::Nanos(time) if numeric => {
-                    let id = format_millis(*time);
-                    Point {
-                        value: Some(p.value.unwrap_or_else(|| id.clone())),
-                        id,
-                        time: Some(Time::Elapsed(*time)),
-                        name: p.name.unwrap_or_default(),
-                    }
-                }
+                Id::Nanos(time) if numeric => Point {
+                    value: Some(p.value.unwrap_or_else(|| format_millis(*time))),
+                    name: p.name.unwrap_or_default(),
+                },
                 _ => return Err("数値の時刻と文字列の時点 ID は混在できません".into()),
             };
-            if indices.insert(p.id, i).is_some() {
-                return Err(format!("points[{i}].id が重複しています: {}", point.id));
+            if let Some(previous) = indices.insert(p.id, i) {
+                return Err(format!(
+                    "points[{i}].id が points[{previous}].id と重複しています"
+                ));
             }
             points.push(point);
         }
@@ -240,22 +255,6 @@ impl Input {
                 duration: t.duration,
             });
         }
-        let offsets = match self.axis {
-            Axis::Order => None,
-            Axis::Proportional => {
-                let error = "比例表示には比較可能な時刻または日付を昇順に指定してください";
-                let first = points[0].time.ok_or(error)?;
-                let mut offsets = Vec::with_capacity(points.len());
-                for p in &points {
-                    let offset = p.time.and_then(|t| t.since(first)).ok_or(error)?;
-                    if offsets.last().is_some_and(|&last| offset < last) {
-                        return Err(error.into());
-                    }
-                    offsets.push(offset);
-                }
-                Some(offsets)
-            }
-        };
         Ok(Chart {
             title: self.title,
             points,
@@ -293,9 +292,7 @@ impl Input {
         let points = (0..=steps.len())
             .map(|_| Point {
                 name: String::new(),
-                id: String::new(),
                 value: None,
-                time: None,
             })
             .collect();
         Ok(Chart {

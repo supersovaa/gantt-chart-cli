@@ -417,12 +417,7 @@ mod tests {
         .unwrap();
         let chart = input.resolve().unwrap();
         assert_eq!(chart.steps, [None, Some("並列".into()), None]);
-        assert!(
-            chart
-                .points
-                .iter()
-                .all(|p| p.time.is_none() && p.value.is_none())
-        );
+        assert!(chart.points.iter().all(|p| p.value.is_none()));
         assert_eq!(
             chart
                 .tasks

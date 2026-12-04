@@ -1,7 +1,5 @@
 use chrono::NaiveDate;
 
-const NANOS: i128 = 1_000_000_000;
-
 // Keep decimal timestamps exact, including JSON numbers written with an exponent.
 fn decimal_nanos(number: &str, decimal_places: i32, multiplier: i128) -> Option<i128> {
     let unsigned = number.strip_prefix(['-', '+']).unwrap_or(number);
@@ -89,56 +87,14 @@ impl Time {
             _ => None,
         }
     }
-
-    pub fn mismatch(self, start: Self, duration: &str) -> Option<String> {
-        let diff = self.since(start)?;
-        match self {
-            Self::Elapsed(_) => {
-                (diff != elapsed(duration)?).then(|| format_time(diff, NANOS, 9, "秒"))
-            }
-            Self::Date(_) => {
-                let days: i128 = duration.trim().strip_suffix('日')?.trim().parse().ok()?;
-                (diff != days).then(|| format!("{diff}日"))
-            }
-        }
-    }
-}
-
-fn format_time(nanos: i128, factor: i128, decimals: usize, unit: &str) -> String {
-    let sign = if nanos < 0 { "-" } else { "" };
-    let abs = nanos.abs();
-    let number = format!("{}.{:0decimals$}", abs / factor, abs % factor);
-    format!(
-        "{sign}{}{unit}",
-        number.trim_end_matches('0').trim_end_matches('.')
-    )
 }
 
 pub fn format_millis(nanos: i128) -> String {
-    format_time(nanos, 1_000_000, 6, " ms")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Time;
-    fn mismatch(start: &str, end: &str, duration: &str) -> Option<String> {
-        Time::parse(end)?.mismatch(Time::parse(start)?, duration)
-    }
-    #[test]
-    fn compares_units_exactly_and_leaves_free_text_alone() {
-        assert_eq!(mismatch("0秒", "120秒", "2分"), None);
-        assert_eq!(mismatch("0秒", "120秒", "3分").as_deref(), Some("120秒"));
-        assert_eq!(mismatch("0.1時間", "6.5分", "30秒"), None);
-        assert_eq!(mismatch("1秒", "0.99秒", "0秒").as_deref(), Some("-0.01秒"));
-        assert_eq!(mismatch("10秒", "25秒", "未定"), None);
-    }
-    #[test]
-    fn counts_elapsed_calendar_days() {
-        assert_eq!(mismatch("2026-12-04", "2026-12-04", "0日"), None);
-        assert_eq!(
-            mismatch("2026-12-04", "2026-12-05", "2日").as_deref(),
-            Some("1日")
-        );
-        assert_eq!(mismatch("2024-02-28", "2024-03-01", "2日"), None);
-    }
+    let sign = if nanos < 0 { "-" } else { "" };
+    let abs = nanos.abs();
+    let number = format!("{}.{:06}", abs / 1_000_000, abs % 1_000_000);
+    format!(
+        "{sign}{} ms",
+        number.trim_end_matches('0').trim_end_matches('.')
+    )
 }

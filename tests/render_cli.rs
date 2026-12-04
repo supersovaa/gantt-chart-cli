@@ -164,23 +164,23 @@ fn proportional_png_preserves_duration_ratio_and_marks_an_instant() {
 }
 
 #[test]
-fn checks_submillisecond_durations_and_retains_free_text_in_order_view() {
-    let input = r#"{
-        "points":[{"id":"a","value":"100 µs"},{"id":"b","value":"0.425 ms"},{"id":"c","value":"未定"}],
-        "tasks":[{"name":"一致","start":"a","end":"b","duration":"325 µs"},
-                 {"name":"不一致","start":"a","end":"b","duration":"324 µs"},
-                 {"name":"自由記述","start":"b","end":"c","duration":"未定"}]
-    }"#;
-    let (result, image) = render_json(input);
-    let warnings = String::from_utf8(result.stderr).unwrap();
-    assert!(result.status.success() && image.is_some());
-    assert_eq!(warnings.lines().count(), 1);
-    assert!(warnings.contains("不一致") && warnings.contains("0.000325秒"));
-    let proportional =
-        input
-            .replace("\"未定\"", "\"2 ms\"")
-            .replacen('{', "{\"axis\":\"proportional\",", 1);
-    assert!(render_json(&proportional).0.status.success());
+fn duration_is_display_text_in_both_axis_modes() {
+    for input in [
+        r#"{"tasks":[{"name":"CPU","start":0,"end":1,"duration":"100 ms"}]}"#,
+        r#"{"axis":"proportional","points":[{"id":"a","value":"100 µs"},{"id":"b","value":"0.425 ms"}],
+            "tasks":[{"name":"CPU","start":"a","end":"b","duration":"324 µs"}]}"#,
+        r#"{"axis":"proportional","points":[{"id":"a","value":"2024-02-28"},{"id":"b","value":"2024-03-01"}],
+            "tasks":[{"name":"CPU","start":"a","end":"b","duration":"3日"}]}"#,
+        r#"{"tasks":[{"name":"準備","assignee":"CPU","duration":"未定"}]}"#,
+    ] {
+        let (result, image) = render_json(input);
+        assert!(result.status.success() && image.is_some(), "{input}");
+        assert!(
+            result.stderr.is_empty(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
 }
 
 #[test]
