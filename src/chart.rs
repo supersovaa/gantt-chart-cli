@@ -46,8 +46,10 @@ pub struct Point {
 #[derive(Deserialize)]
 struct InputTask {
     name: String,
-    start: Id,
-    end: Id,
+    assignee: Option<String>,
+    step: Option<String>,
+    start: Option<Id>,
+    end: Option<Id>,
     duration: Option<String>,
 }
 
@@ -70,6 +72,7 @@ pub struct Input {
 }
 
 pub struct Task {
+    pub assignee: Option<String>,
     pub name: String,
     pub start: usize,
     pub end: usize,
@@ -81,6 +84,7 @@ pub struct Chart {
     pub points: Vec<Point>,
     pub tasks: Vec<Task>,
     pub offsets: Option<Vec<i128>>,
+    pub steps: Vec<Option<String>>,
 }
 
 impl Chart {
@@ -116,7 +120,7 @@ fn numeric_points(points: Vec<InputPoint>, tasks: &[InputTask]) -> Result<Vec<In
             ));
         }
     }
-    for id in tasks.iter().flat_map(|t| [&t.start, &t.end]) {
+    for id in tasks.iter().flat_map(|t| [&t.start, &t.end]).flatten() {
         let Id::Nanos(time) = id else {
             return Err("数値の時刻と文字列の時点 ID は混在できません".into());
         };
@@ -131,12 +135,30 @@ fn numeric_points(points: Vec<InputPoint>, tasks: &[InputTask]) -> Result<Vec<In
 
 impl Input {
     pub fn resolve(self) -> Result<Chart, String> {
-        let first = self
-            .tasks
-            .first()
-            .ok_or("tasks は1件以上指定してください")?;
+        if self.tasks.is_empty() {
+            return Err("tasks は1件以上指定してください".into());
+        }
         if let Some(title) = &self.title {
             label(title, "title")?;
+        }
+        for (i, t) in self.tasks.iter().enumerate() {
+            label(&t.name, &format!("tasks[{i}].name"))?;
+            for (value, field) in [
+                (&t.duration, "duration"),
+                (&t.assignee, "assignee"),
+                (&t.step, "step"),
+            ] {
+                if let Some(value) = value {
+                    label(value, &format!("tasks[{i}].{field}"))?;
+                }
+            }
+        }
+        if self
+            .tasks
+            .iter()
+            .all(|t| t.start.is_none() && t.end.is_none())
+        {
+            return self.resolve_steps();
         }
         for (i, p) in self.points.iter().enumerate() {
             if let Some(name) = &p.name {
@@ -146,7 +168,7 @@ impl Input {
                 label(value, &format!("points[{i}].value"))?;
             }
         }
-        let numeric = matches!(first.start, Id::Nanos(_));
+        let numeric = matches!(self.tasks[0].start, Some(Id::Nanos(_)));
         let input_points = if numeric {
             numeric_points(self.points, &self.tasks)?
         } else {
@@ -184,9 +206,15 @@ impl Input {
 
         let mut tasks = Vec::with_capacity(self.tasks.len());
         for (i, t) in self.tasks.into_iter().enumerate() {
-            label(&t.name, &format!("tasks[{i}].name"))?;
-            if let Some(duration) = &t.duration {
-                label(duration, &format!("tasks[{i}].duration"))?;
+            let (Some(start), Some(end)) = (&t.start, &t.end) else {
+                return Err(format!(
+                    "tasks[{i}] に start と end の両方を指定してください。工程順だけで描く場合は全工程で省略します"
+                ));
+            };
+            if t.step.is_some() {
+                return Err(format!(
+                    "tasks[{i}].step は start と end を省略した図で指定します"
+                ));
             }
             let lookup = |id: &Id| {
                 indices.get(id).copied().ok_or_else(|| match id {
@@ -196,8 +224,8 @@ impl Input {
                     Id::Nanos(_) => "数値の時刻と文字列の時点 ID は混在できません".to_string(),
                 })
             };
-            let start = lookup(&t.start)?;
-            let end = lookup(&t.end)?;
+            let start = lookup(start)?;
+            let end = lookup(end)?;
             if start > end {
                 return Err(format!(
                     "tasks[{i}]「{}」の end が start より前です",
@@ -205,6 +233,7 @@ impl Input {
                 ));
             }
             tasks.push(Task {
+                assignee: t.assignee,
                 name: t.name,
                 start,
                 end,
@@ -232,6 +261,49 @@ impl Input {
             points,
             tasks,
             offsets,
+            steps: Vec::new(),
+        })
+    }
+
+    fn resolve_steps(self) -> Result<Chart, String> {
+        if !self.points.is_empty() || matches!(self.axis, Axis::Proportional) {
+            return Err(
+                "points または比例表示を使う場合は工程に start と end を指定してください".into(),
+            );
+        }
+        let mut steps = Vec::new();
+        let mut indices = HashMap::new();
+        let mut tasks = Vec::new();
+        for t in self.tasks {
+            let index = match &t.step {
+                Some(step) => *indices.entry(step.clone()).or_insert(steps.len()),
+                None => steps.len(),
+            };
+            if index == steps.len() {
+                steps.push(t.step);
+            }
+            tasks.push(Task {
+                name: t.name,
+                assignee: t.assignee,
+                start: index,
+                end: index + 1,
+                duration: t.duration,
+            });
+        }
+        let points = (0..=steps.len())
+            .map(|_| Point {
+                name: String::new(),
+                id: String::new(),
+                value: None,
+                time: None,
+            })
+            .collect();
+        Ok(Chart {
+            title: self.title,
+            points,
+            tasks,
+            steps,
+            offsets: None,
         })
     }
 }

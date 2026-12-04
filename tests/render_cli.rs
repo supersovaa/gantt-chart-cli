@@ -198,3 +198,19 @@ fn rejects_ambiguous_or_backwards_timelines_without_writing_a_png() {
         assert!(image.is_none());
     }
 }
+
+#[test]
+fn renders_assignees_without_times_and_rejects_incomplete_intervals() {
+    let (result, image) = render_json(include_str!("../examples/assignees.json"));
+    assert!(result.status.success() && image.is_some());
+    assert!(result.stderr.is_empty());
+    for input in [
+        r#"{"tasks":[{"assignee":"CPU","name":"読み出し","start":0}]}"#,
+        r#"{"tasks":[{"assignee":"CPU","name":"読み出し","end":1}]}"#,
+        r#"{"axis":"proportional","tasks":[{"assignee":"GPU","name":"計算"}]}"#,
+    ] {
+        let (result, image) = render_json(input);
+        assert_eq!(result.status.code(), Some(1));
+        assert!(image.is_none());
+    }
+}

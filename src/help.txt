@@ -7,22 +7,26 @@ gantt-chart-cli — 時点と工程を PNG ガントチャートに描きます�
 
 出力先には入力 JSON と別のファイルを指定してください。
 
-次の内容を plan.json（UTF-8）に保存し、gantt-chart-cli render plan.json chart.png
-を実行すると、計測と記録の2本の棒が同じ区間に並びます。
+担当者ごとの工程
+  assignee に担当者や装置、name に作業を指定すると、担当ごとに一行にまとめます。
+  時刻・所要時間は省略できます。次の例を plan.json に保存して描画できます。
 
 {
-  "points": [
-    {"id": "t1", "name": "点火"},
-    {"id": "t2", "name": "停止"}
-  ],
   "tasks": [
-    {"name": "計測", "start": "t1", "end": "t2"},
-    {"name": "記録", "start": "t1", "end": "t2"}
+    {"assignee": "CPU", "name": "A の入力を準備", "step": "準備"},
+    {"assignee": "CPU", "name": "B の入力を準備", "step": "並列処理"},
+    {"assignee": "GPU", "name": "A を計算", "step": "並列処理"}
   ]
 }
 
+  step も任意です。省略した工程は入力順に新しい列に置きます。
+  同じ step は初出の列にまとめます。行は担当の初出順です。
+  実測区間を使う図では、全工程に start と end を指定します。
+  担当行では棒や観測点に作業名を表示し、duration があれば併記します。
+  assignee を省略した工程は、従来どおり工程名を左に置いた個別の行になります。
+
 入力
-  tasks に1件以上の工程を上から順に指定します。title、value、duration は任意です。
+  tasks に1件以上の工程を指定します。title、value、duration は任意です。
   数値の start と end はミリ秒です。時点名や points の指定は省略できます。
     {"tasks":[{"name":"CPU","start":0,"end":0.325}]}
   数値の時点は昇順に並びます。名前を付けたい時点だけ、たとえば

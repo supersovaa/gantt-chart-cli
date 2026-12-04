@@ -1,0 +1,9 @@
+{
+  "title": "CPU・GPU の分担例",
+  "tasks": [
+    {"assignee": "CPU", "name": "A の入力を準備", "step": "準備"},
+    {"assignee": "GPU", "name": "A を計算", "step": "並列処理"},
+    {"assignee": "CPU", "name": "B の入力を準備", "step": "並列処理"},
+    {"assignee": "CPU", "name": "A の結果を取得", "step": "結果取得"}
+  ]
+}
