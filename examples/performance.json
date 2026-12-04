@@ -1,0 +1,9 @@
+{
+  "axis": "proportional",
+  "points": [{"id": 1.125, "name": "完了を確認"}],
+  "tasks": [
+    {"name": "入力準備", "start": 0, "end": 1, "duration": "1 ms"},
+    {"name": "読み戻し", "start": 1, "end": 1.125, "duration": "125 µs"},
+    {"name": "CPU の観測", "start": 1.125, "end": 1.125}
+  ]
+}

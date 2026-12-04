@@ -50,18 +50,6 @@ fn run() -> Result<(), String> {
             let data: Input = serde_json::from_reader(BufReader::new(source.as_file()))
                 .map_err(|e| format!("入力 JSON: {e}"))?;
             let chart = data.resolve()?;
-            for (i, task) in chart.tasks.iter().enumerate() {
-                let start = &chart.points[task.start];
-                let end = &chart.points[task.end];
-                if let (Some(a), Some(b), Some(label)) = (&start.value, &end.value, &task.duration)
-                    && let Some(diff) = duration::mismatch(a, b, label)
-                {
-                    eprintln!(
-                        "警告: tasks[{i}]「{}」 {}（{}）→ {}（{}）: 両端の差 {diff}、入力された所要時間 {label}",
-                        task.name, start.id, a, end.id, b
-                    );
-                }
-            }
             let png = render::render(&chart)?
                 .encode_png()
                 .map_err(|e| e.to_string())?;

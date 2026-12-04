@@ -103,3 +103,114 @@ fn replaces_a_distinct_output_and_preserves_the_supported_sample() {
     assert_eq!(fs::read(source).unwrap(), SAMPLE);
     assert_eq!(fs::read(output).unwrap(), expected);
 }
+
+fn render_json(input: &str) -> (Output, Option<tiny_skia::Pixmap>) {
+    let dir = tempdir().unwrap();
+    fs::write(dir.path().join("plan.json"), input).unwrap();
+    let result = render(dir.path(), "plan.json", "chart.png")
+        .output()
+        .unwrap();
+    let image = tiny_skia::Pixmap::load_png(dir.path().join("chart.png")).ok();
+    (result, image)
+}
+
+#[test]
+fn minimal_cpu_chart_and_single_instant_render_in_debug() {
+    for input in [
+        r#"{"points":[{"id":"a","name":"開始"},{"id":"b","name":"終了"}],"tasks":[{"name":"CPU","start":"a","end":"b"}]}"#,
+        r#"{"tasks":[{"name":"CPU","start":0,"end":0.325}]}"#,
+        r#"{"axis":"proportional","tasks":[{"name":"CPU","start":0,"end":0}]}"#,
+    ] {
+        let (result, image) = render_json(input);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(image.is_some());
+    }
+}
+
+#[test]
+fn proportional_png_preserves_duration_ratio_and_marks_an_instant() {
+    let input = r#"{
+        "axis":"proportional","points":[{"id":0.325,"name":"確認"}],
+        "tasks":[{"name":"短","start":0,"end":0.325,"duration":"325 µs"},
+                 {"name":"長","start":0,"end":10.174,"duration":"10.174 ms"},
+                 {"name":"観測","start":0.325,"end":0.325}]
+    }"#;
+    let (result, image) = render_json(input);
+    assert!(result.status.success());
+    assert!(result.stderr.is_empty());
+    let image = image.unwrap();
+    let bottom = image.height() - 26;
+    let colored = |y| {
+        (0..image.width())
+            .filter(|&x| {
+                let p = image.pixel(x, y).unwrap();
+                [p.red(), p.green(), p.blue()] == [20, 108, 113]
+            })
+            .collect::<Vec<_>>()
+    };
+    // Sample inside the bars above the duration text.
+    let short = colored(bottom - 2 * 55 - 40);
+    let long = colored(bottom - 55 - 40);
+    assert_eq!(short.first(), long.first());
+    assert!((short.len() as f64 - long.len() as f64 * 0.325 / 10.174).abs() <= 1.0);
+    let dot = colored(bottom - 28);
+    assert!((10..=14).contains(&dot.len()));
+    assert!((dot[dot.len() / 2] as i32 - *short.last().unwrap() as i32).abs() <= 1);
+    assert!(colored(bottom - 40).is_empty());
+}
+
+#[test]
+fn duration_is_display_text_in_both_axis_modes() {
+    for input in [
+        r#"{"tasks":[{"name":"CPU","start":0,"end":1,"duration":"100 ms"}]}"#,
+        r#"{"axis":"proportional","points":[{"id":"a","value":"100 µs"},{"id":"b","value":"0.425 ms"}],
+            "tasks":[{"name":"CPU","start":"a","end":"b","duration":"324 µs"}]}"#,
+        r#"{"axis":"proportional","points":[{"id":"a","value":"2024-02-28"},{"id":"b","value":"2024-03-01"}],
+            "tasks":[{"name":"CPU","start":"a","end":"b","duration":"3日"}]}"#,
+        r#"{"tasks":[{"name":"準備","assignee":"CPU","duration":"未定"}]}"#,
+    ] {
+        let (result, image) = render_json(input);
+        assert!(result.status.success() && image.is_some(), "{input}");
+        assert!(
+            result.stderr.is_empty(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+}
+
+#[test]
+fn rejects_ambiguous_or_backwards_timelines_without_writing_a_png() {
+    for input in [
+        r#"{"tasks":[{"name":"CPU","start":1,"end":0}]}"#,
+        r#"{"points":[{"id":1},{"id":1.00}],"tasks":[{"name":"CPU","start":0,"end":1}]}"#,
+        r#"{"tasks":[{"name":"CPU","start":1,"end":"later"}]}"#,
+        r#"{"points":[{"id":"a"}],"tasks":[{"name":"CPU","start":"a","end":"b"}]}"#,
+        r#"{"axis":"proportional","points":[{"id":"a","value":"未定"}],"tasks":[{"name":"CPU","start":"a","end":"a"}]}"#,
+        r#"{"axis":"proportional","points":[{"id":"a","value":"2 ms"},{"id":"b","value":"1 ms"}],"tasks":[{"name":"CPU","start":"a","end":"b"}]}"#,
+    ] {
+        let (result, image) = render_json(input);
+        assert_eq!(result.status.code(), Some(1), "{input}");
+        assert!(image.is_none());
+    }
+}
+
+#[test]
+fn renders_assignees_without_times_and_rejects_incomplete_intervals() {
+    let (result, image) = render_json(include_str!("../examples/assignees.json"));
+    assert!(result.status.success() && image.is_some());
+    assert!(result.stderr.is_empty());
+    for input in [
+        r#"{"tasks":[{"assignee":"CPU","name":"読み出し","start":0}]}"#,
+        r#"{"tasks":[{"assignee":"CPU","name":"読み出し","end":1}]}"#,
+        r#"{"axis":"proportional","tasks":[{"assignee":"GPU","name":"計算"}]}"#,
+    ] {
+        let (result, image) = render_json(input);
+        assert_eq!(result.status.code(), Some(1));
+        assert!(image.is_none());
+    }
+}
