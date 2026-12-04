@@ -1,0 +1,17 @@
+{
+  "title": "小冊子の制作スケジュール",
+  "points": [
+    {"id": "start", "name": "着手", "value": "2026-12-07"},
+    {"id": "draft", "name": "初稿", "value": "2026-12-08"},
+    {"id": "proof", "name": "校了", "value": "2026-12-10"},
+    {"id": "print", "name": "印刷完了", "value": "2026-12-11"},
+    {"id": "delivery", "name": "納品", "value": "2026-12-14"}
+  ],
+  "tasks": [
+    {"name": "原稿執筆", "start": "start", "end": "draft", "duration": "1日"},
+    {"name": "本文校正", "start": "draft", "end": "proof", "duration": "2日"},
+    {"name": "表紙デザイン", "start": "start", "end": "proof", "duration": "3日"},
+    {"name": "印刷", "start": "proof", "end": "print", "duration": "1日"},
+    {"name": "製本・配送", "start": "print", "end": "delivery", "duration": "3日"}
+  ]
+}
