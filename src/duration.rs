@@ -2,71 +2,128 @@ use chrono::NaiveDate;
 
 const NANOS: i128 = 1_000_000_000;
 
-// Fixed-point arithmetic keeps equivalent decimal durations exactly equal.
-fn seconds_in_nanos(label: &str) -> Option<i128> {
-    let label = label.trim();
-    let (number, factor) = [("秒", 1), ("分", 60), ("時間", 3600)]
-        .iter()
-        .find_map(|(unit, factor)| label.strip_suffix(unit).map(|n| (n.trim(), factor)))?;
+// Keep decimal timestamps exact, including JSON numbers written with an exponent.
+fn decimal_nanos(number: &str, decimal_places: i32, multiplier: i128) -> Option<i128> {
     let unsigned = number.strip_prefix(['-', '+']).unwrap_or(number);
-    let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, ""));
+    let (mantissa, exponent) = unsigned.split_once(['e', 'E']).unwrap_or((unsigned, "0"));
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
     if whole.is_empty()
         || !whole
             .bytes()
             .chain(fraction.bytes())
-            .all(|c| c.is_ascii_digit())
-        || fraction.len() > 9
+            .all(|b| b.is_ascii_digit())
     {
         return None;
     }
-    let mut nanos = i128::from(whole.parse::<u64>().ok()?) * NANOS;
-    if !fraction.is_empty() {
-        nanos += fraction.parse::<i128>().ok()? * 10_i128.pow(9 - fraction.len() as u32);
+    let exponent = exponent.parse::<i32>().ok()?;
+    let digits = format!("{whole}{fraction}");
+    let significant = digits.trim_end_matches('0');
+    if significant.is_empty() {
+        return Some(0);
     }
-    Some(
-        if number.starts_with('-') {
-            -nanos
-        } else {
-            nanos
-        } * factor,
-    )
+    let shift = exponent
+        .checked_add(decimal_places)?
+        .checked_sub(i32::try_from(fraction.len()).ok()?)?
+        .checked_add(i32::try_from(digits.len() - significant.len()).ok()?)?;
+    let n = significant.parse::<i128>().ok()?.checked_mul(multiplier)?;
+    let scale = 10_i128.checked_pow(shift.unsigned_abs())?;
+    let nanos = if shift >= 0 {
+        n.checked_mul(scale)?
+    } else {
+        if n % scale != 0 {
+            return None;
+        }
+        n / scale
+    };
+    // Two accepted timestamps can always be subtracted.
+    (nanos <= i128::MAX / 2).then_some(if number.starts_with('-') {
+        -nanos
+    } else {
+        nanos
+    })
 }
 
-fn format_seconds(nanos: i128) -> String {
+pub fn millis_in_nanos(number: &str) -> Option<i128> {
+    decimal_nanos(number, 6, 1)
+}
+
+fn elapsed(label: &str) -> Option<i128> {
+    let label = label.trim();
+    let (number, places, multiplier) = [
+        ("ms", 6, 1),
+        ("µs", 3, 1),
+        ("μs", 3, 1),
+        ("us", 3, 1),
+        ("秒", 9, 1),
+        ("分", 9, 60),
+        ("時間", 9, 3600),
+    ]
+    .into_iter()
+    .find_map(|(unit, places, multiplier)| {
+        label
+            .strip_suffix(unit)
+            .map(|n| (n.trim(), places, multiplier))
+    })?;
+    decimal_nanos(number, places, multiplier)
+}
+
+#[derive(Clone, Copy)]
+pub enum Time {
+    Elapsed(i128),
+    Date(NaiveDate),
+}
+
+impl Time {
+    pub fn parse(label: &str) -> Option<Self> {
+        elapsed(label).map(Self::Elapsed).or_else(|| {
+            NaiveDate::parse_from_str(label.trim(), "%Y-%m-%d")
+                .ok()
+                .map(Self::Date)
+        })
+    }
+
+    pub fn since(self, start: Self) -> Option<i128> {
+        match (self, start) {
+            (Self::Elapsed(b), Self::Elapsed(a)) => Some(b - a),
+            (Self::Date(b), Self::Date(a)) => Some((b - a).num_days().into()),
+            _ => None,
+        }
+    }
+
+    pub fn mismatch(self, start: Self, duration: &str) -> Option<String> {
+        let diff = self.since(start)?;
+        match self {
+            Self::Elapsed(_) => {
+                (diff != elapsed(duration)?).then(|| format_time(diff, NANOS, 9, "秒"))
+            }
+            Self::Date(_) => {
+                let days: i128 = duration.trim().strip_suffix('日')?.trim().parse().ok()?;
+                (diff != days).then(|| format!("{diff}日"))
+            }
+        }
+    }
+}
+
+fn format_time(nanos: i128, factor: i128, decimals: usize, unit: &str) -> String {
     let sign = if nanos < 0 { "-" } else { "" };
     let abs = nanos.abs();
-    let number = format!("{}.{:09}", abs / NANOS, abs % NANOS);
+    let number = format!("{}.{:0decimals$}", abs / factor, abs % factor);
     format!(
-        "{sign}{}秒",
+        "{sign}{}{unit}",
         number.trim_end_matches('0').trim_end_matches('.')
     )
 }
 
-/// Returns the computed difference only when all three labels are comparable and disagree.
-pub fn mismatch(start: &str, end: &str, duration: &str) -> Option<String> {
-    if let (Some(start), Some(end), Some(given)) = (
-        seconds_in_nanos(start),
-        seconds_in_nanos(end),
-        seconds_in_nanos(duration),
-    ) {
-        let diff = end - start;
-        return (diff != given).then(|| format_seconds(diff));
-    }
-    let start = NaiveDate::parse_from_str(start.trim(), "%Y-%m-%d").ok()?;
-    let end = NaiveDate::parse_from_str(end.trim(), "%Y-%m-%d").ok()?;
-    let given = duration
-        .trim()
-        .strip_suffix('日')?
-        .trim()
-        .parse::<i64>()
-        .ok()?;
-    let days = (end - start).num_days();
-    (days != given).then(|| format!("{days}日"))
+pub fn format_millis(nanos: i128) -> String {
+    format_time(nanos, 1_000_000, 6, " ms")
 }
 
 #[cfg(test)]
 mod tests {
-    use super::mismatch;
+    use super::Time;
+    fn mismatch(start: &str, end: &str, duration: &str) -> Option<String> {
+        Time::parse(end)?.mismatch(Time::parse(start)?, duration)
+    }
     #[test]
     fn compares_units_exactly_and_leaves_free_text_alone() {
         assert_eq!(mismatch("0秒", "120秒", "2分"), None);

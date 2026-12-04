@@ -1,7 +1,7 @@
 use crate::chart::Chart;
 use ab_glyph::{Font, FontRef, ScaleFont, point};
 use std::collections::BTreeSet;
-use tiny_skia::{Color, Paint, Pixmap, Rect, Transform};
+use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Rect, Transform};
 
 const MARGIN: f32 = 26.0;
 const ROW: f32 = 55.0;
@@ -26,6 +26,7 @@ fn width(font: &FontRef, size: f32, text: &str) -> f32 {
 
 struct Layout {
     x: Vec<f32>,
+    header_offsets: Vec<f32>,
     axis_y: f32,
     width: f32,
     height: f32,
@@ -48,36 +49,64 @@ impl Layout {
             .tasks
             .iter()
             .map(|t| width(font, TASK_FONT, &t.name))
+            .fold(width(font, VALUE_FONT, "工程"), f32::max);
+        let origin = MARGIN + task_width + 30.0;
+        let mut x = if let Some(offsets) = &chart.offsets {
+            // Normalize after integer subtraction to preserve small relative times.
+            let span = (*offsets.last().unwrap()).max(1) as f64;
+            offsets
+                .iter()
+                .map(|&t| (960.0 * t as f64 / span) as f32)
+                .collect()
+        } else {
+            order_positions(chart, font, &halves)
+        };
+        let padding = x
+            .iter()
+            .zip(&halves)
+            .map(|(x, half)| half - x)
             .fold(0.0, f32::max);
+        for center in &mut x {
+            *center += origin + padding;
+        }
 
-        // Each label imposes a minimum distance between two points. Resolve
-        // constraints in input order so all rows can reuse the same coordinates.
-        let mut ending_at = vec![Vec::new(); halves.len()];
+        let header_height = if chart.points.iter().any(|p| p.value.is_some()) {
+            65.0
+        } else {
+            39.0
+        };
+        let mut lane_ends = Vec::new();
+        let mut header_offsets = Vec::new();
+        let mut right = 0.0_f32;
+        for (&center, &half) in x.iter().zip(&halves) {
+            // Close timestamps keep their scale and use separate header lines.
+            let lane = lane_ends
+                .iter()
+                .position(|end| center - half >= end + 8.0)
+                .unwrap_or(lane_ends.len());
+            if lane == lane_ends.len() {
+                lane_ends.push(0.0);
+            }
+            lane_ends[lane] = center + half;
+            header_offsets.push(lane as f32 * header_height);
+            right = right.max(center + half);
+        }
         for task in &chart.tasks {
             if let Some(label) = &task.duration {
-                ending_at[task.end].push((task.start, width(font, DURATION_FONT, label) + 28.0));
+                let label_width = width(font, DURATION_FONT, label);
+                if label_width + 12.0 > x[task.end] - x[task.start] {
+                    right = right.max(x[task.end] + 14.0 + label_width);
+                }
             }
         }
-        let mut x = vec![MARGIN + task_width + 30.0 + halves[0]];
-        for i in 1..halves.len() {
-            let mut next = x[i - 1] + (halves[i - 1] + halves[i] + 20.0).max(56.0);
-            for &(start, minimum) in &ending_at[i] {
-                next = next.max(x[start] + minimum);
-            }
-            x.push(next.ceil());
-        }
-        let last = x.len() - 1;
         let title_width = width(font, TITLE_FONT, chart.title.as_deref().unwrap_or(""));
-        let width = (x[last] + halves[last] + MARGIN).max(title_width + 2.0 * MARGIN);
+        let width = (right + MARGIN).max(title_width + 2.0 * MARGIN);
         let axis_y = MARGIN
             + if chart.title.is_some() { 54.0 } else { 0.0 }
-            + if chart.points.iter().any(|p| p.value.is_some()) {
-                65.0
-            } else {
-                39.0
-            };
+            + lane_ends.len() as f32 * header_height;
         Self {
             x,
+            header_offsets,
             axis_y,
             width,
             height: axis_y + ROW * chart.tasks.len() as f32 + MARGIN,
@@ -85,9 +114,41 @@ impl Layout {
     }
 }
 
+// Each label imposes a minimum distance only in the observation-order view.
+fn order_positions(chart: &Chart, font: &FontRef, halves: &[f32]) -> Vec<f32> {
+    let mut ending_at = vec![Vec::new(); halves.len()];
+    for task in &chart.tasks {
+        if task.start != task.end
+            && let Some(label) = &task.duration
+        {
+            ending_at[task.end].push((task.start, width(font, DURATION_FONT, label) + 28.0));
+        }
+    }
+    let mut x = vec![0.0];
+    for i in 1..halves.len() {
+        let mut next = x[i - 1] + (halves[i - 1] + halves[i] + 20.0).max(56.0);
+        for &(start, minimum) in &ending_at[i] {
+            next = next.max(x[start] + minimum);
+        }
+        x.push(next.ceil());
+    }
+    x
+}
+
 fn rect(image: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, rgb: Ink) {
-    if let Some(rect) = Rect::from_xywh(x, y, w, h) {
-        let mut paint = Paint::default();
+    // Pixel-align rectangles, particularly the one-pixel grid lines.
+    let left = x.round();
+    let top = y.round();
+    if let Some(rect) = Rect::from_xywh(
+        left,
+        top,
+        ((x + w).round() - left).max(1.0),
+        (y + h).round() - top,
+    ) {
+        let mut paint = Paint {
+            anti_alias: false,
+            ..Paint::default()
+        };
         paint.set_color_rgba8(rgb[0], rgb[1], rgb[2], 255);
         image.fill_rect(rect, &paint, Transform::identity(), None);
     }
@@ -184,7 +245,13 @@ pub fn render(chart: &Chart) -> Result<Pixmap, String> {
         1.0,
         GRID,
     );
-    for (p, &x) in chart.points.iter().zip(&layout.x) {
+    for ((p, &x), offset) in chart
+        .points
+        .iter()
+        .zip(&layout.x)
+        .zip(&layout.header_offsets)
+    {
+        let header_y = header_y + offset;
         canvas.centered(&p.name, POINT_FONT, x, header_y, TEXT);
         if let Some(value) = &p.value {
             canvas.centered(value, VALUE_FONT, x, header_y + 25.0, MUTED);
@@ -203,9 +270,26 @@ pub fn render(chart: &Chart) -> Result<Pixmap, String> {
         let y = axis + (i as f32 + 0.5) * ROW;
         let (left, right) = (layout.x[task.start], layout.x[task.end]);
         canvas.text(&task.name, TASK_FONT, MARGIN, y, TEXT);
-        rect(&mut canvas.image, left, y - 16.0, right - left, 32.0, BAR);
+        if chart.is_instant(task) {
+            let mark = PathBuilder::from_circle(left, y, 7.0).ok_or("観測点を描画できません")?;
+            let mut paint = Paint::default();
+            paint.set_color_rgba8(BAR[0], BAR[1], BAR[2], 255);
+            canvas.image.fill_path(
+                &mark,
+                &paint,
+                FillRule::Winding,
+                Transform::identity(),
+                None,
+            );
+        } else {
+            rect(&mut canvas.image, left, y - 16.0, right - left, 32.0, BAR);
+        }
         if let Some(label) = &task.duration {
-            canvas.centered(label, DURATION_FONT, (left + right) / 2.0, y, WHITE);
+            if width(&canvas.font, DURATION_FONT, label) + 12.0 <= right - left {
+                canvas.centered(label, DURATION_FONT, (left + right) / 2.0, y, WHITE);
+            } else {
+                canvas.text(label, DURATION_FONT, right + 14.0, y, TEXT);
+            }
         }
     }
     Ok(canvas.image)
