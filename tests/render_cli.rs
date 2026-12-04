@@ -92,7 +92,8 @@ fn replaces_a_distinct_output_and_preserves_the_supported_sample() {
     assert!(first.status.success());
     assert!(first.stderr.is_empty());
     let expected = fs::read(&output).unwrap();
-    tiny_skia::Pixmap::decode_png(&expected).unwrap();
+    let image = tiny_skia::Pixmap::decode_png(&expected).unwrap();
+    assert_eq!(&image.data()[..4], &[0, 0, 0, 255]);
 
     fs::write(&output, vec![0; expected.len() + 100]).unwrap();
     let result = render(dir.path(), "plan.json", "chart.png")

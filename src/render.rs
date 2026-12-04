@@ -11,9 +11,9 @@ const TASK_FONT: f32 = 25.0;
 const DURATION_FONT: f32 = 21.0;
 const TITLE_FONT: f32 = 34.0;
 type Ink = [u8; 3];
-const TEXT: Ink = [28, 44, 55];
-const MUTED: Ink = [78, 98, 110];
-const GRID: Ink = [205, 217, 220];
+const TEXT: Ink = [235, 242, 244];
+const MUTED: Ink = [170, 188, 196];
+const GRID: Ink = [80, 96, 102];
 const BAR: Ink = [20, 108, 113];
 const WHITE: Ink = [255; 3];
 
@@ -304,7 +304,7 @@ pub fn render(chart: &Chart) -> Result<Pixmap, String> {
         image: Pixmap::new(w, h).ok_or("画像を確保できません")?,
         font,
     };
-    canvas.image.fill(Color::WHITE);
+    canvas.image.fill(Color::BLACK);
     let axis = layout.axis_y;
     let right = layout.width - MARGIN;
     if let Some(title) = &chart.title {
@@ -334,7 +334,7 @@ pub fn render(chart: &Chart) -> Result<Pixmap, String> {
                 top,
                 right - MARGIN + 16.0,
                 height,
-                [245, 248, 248],
+                [14, 20, 22],
             );
         }
         canvas.text(&row.name, TASK_FONT, MARGIN, top + height / 2.0, TEXT);
